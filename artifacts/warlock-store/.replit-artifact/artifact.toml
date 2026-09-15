@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Warlock Collection"
+description = "A full-stack men's fashion e-commerce store for Warlock Collection based in Damongo, Ghana. Includes a customer-facing storefront with product catalogue, cart, checkout with Paystack (Mobile Money + Card), and a protected admin dashboard for managing products, categories, orders, inventory, and contact messages. Built with React, TypeScript, Tailwind CSS, and PostgreSQL."
+version = "1.0.0"
+id = "artifacts/warlock-store"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 23548
+
+[services.development]
+run = "pnpm --filter @workspace/warlock-store run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/warlock-store", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/warlock-store/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "23548"
+BASE_PATH = "/"
