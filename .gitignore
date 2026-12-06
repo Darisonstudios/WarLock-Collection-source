@@ -59,3 +59,7 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# Cloudflare local development state and secrets
+**/.wrangler/
+**/.dev.vars

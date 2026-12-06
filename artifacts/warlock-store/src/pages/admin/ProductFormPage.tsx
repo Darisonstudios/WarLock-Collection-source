@@ -51,27 +51,50 @@ const formSchema = z.object({
 
 // ─── Upload helper ────────────────────────────────────────────────────────────
 
-async function requestUploadUrl(file: File): Promise<{ uploadURL: string; objectPath: string }> {
-  const res = await fetch('/api/storage/uploads/request-url', {
+type UploadAuthorization = {
+  uploadToken: string;
+  uploadUrl: string;
+  objectPath: string;
+};
+
+async function requestUploadAuthorization(file: File): Promise<UploadAuthorization> {
+  const res = await fetch('/api/storage/uploads/authorize', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: file.name, size: file.size, contentType: file.type }),
+    body: JSON.stringify({
+      name: file.name,
+      size: file.size,
+      contentType: file.type,
+    }),
   });
+
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`Failed to get upload URL: ${res.status} ${text}`);
+    throw new Error(`Failed to authorize image upload: ${res.status} ${text}`);
   }
-  return res.json();
+
+  return res.json() as Promise<UploadAuthorization>;
 }
 
-async function uploadToSignedUrl(signedUrl: string, file: File): Promise<void> {
-  const res = await fetch(signedUrl, {
+async function uploadToWorker(
+  uploadUrl: string,
+  uploadToken: string,
+  file: File,
+): Promise<void> {
+  const res = await fetch(uploadUrl, {
     method: 'PUT',
-    headers: { 'Content-Type': file.type },
+    headers: {
+      'Content-Type': file.type,
+      'X-Upload-Token': uploadToken,
+    },
     body: file,
   });
-  if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Image upload failed: ${res.status} ${text}`);
+  }
 }
 
 // ─── Component ───────────────────────────────────────────────────────────────
@@ -178,8 +201,9 @@ export default function ProductFormPage() {
       fileArray.map(async (file, i) => {
         const placeholder = placeholders[i];
         try {
-          const { uploadURL, objectPath } = await requestUploadUrl(file);
-          await uploadToSignedUrl(uploadURL, file);
+          const { uploadToken, uploadUrl, objectPath } =
+            await requestUploadAuthorization(file);
+          await uploadToWorker(uploadUrl, uploadToken, file);
 
           // Convert objectPath (/objects/uploads/<uuid>) → browser-accessible URL
           const imageUrl = `/api/storage${objectPath}`;

@@ -1,0 +1,15 @@
+{
+  "name": "warlock-image-upload",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-06",
+  "workers_dev": true,
+  "r2_buckets": [
+    {
+      "binding": "WARLOCK_BUCKET",
+      "bucket_name": "warlockcollection"
+    }
+  ],
+  "vars": {
+    "ALLOWED_HOST": "warlockcollection.com"
+  }
+}
