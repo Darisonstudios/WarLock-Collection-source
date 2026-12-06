@@ -63,3 +63,6 @@ Thumbs.db
 # Cloudflare local development state and secrets
 **/.wrangler/
 **/.dev.vars
+.vercel
+.env*
+!.env.example
