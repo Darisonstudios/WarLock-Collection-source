@@ -1,14 +1,31 @@
 import { Router, type IRouter } from "express";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, ordersTable, orderItemsTable, productVariantsTable, productsTable, productImagesTable, customersTable, paymentTransactionsTable, storeSettingsTable } from "@workspace/db";
 import { logger } from "../lib/logger";
 import { generateOrderNumber } from "../lib/slug";
+import {
+  getTrustedUnitPrice,
+  isVariantForProduct,
+  parseCheckoutCartItems,
+  roundMoney,
+} from "../lib/cartValidation";
+import {
+  deriveOrderAccessSecret,
+  issueOrderAccessToken,
+  ORDER_ACCESS_COOKIE_NAME,
+  ORDER_ACCESS_TTL_SECONDS,
+  orderAccessGuard,
+  readOrderAccessCookie,
+} from "../lib/orderAccess";
 
 const router: IRouter = Router();
 
 const PAYSTACK_SECRET = process.env.PAYSTACK_SECRET_KEY ?? "";
 const DELIVERY_FEE = 10;
+const ORDER_ACCESS_SECRET = deriveOrderAccessSecret(
+  process.env.SESSION_SECRET ?? "warlock-dev-secret",
+);
 
 // Initialize checkout
 router.post("/checkout/initialize", async (req, res): Promise<void> => {
@@ -19,9 +36,19 @@ router.post("/checkout/initialize", async (req, res): Promise<void> => {
     return;
   }
 
-  const cartSession = req.session.cart ?? { items: [] };
-  if (!cartSession.items.length) {
+  const cartItems = parseCheckoutCartItems(req.session.cart?.items ?? []);
+  if (!cartItems) {
+    res.status(409).json({ error: "Cart contents are invalid. Clear the cart and add items again." });
+    return;
+  }
+  if (!cartItems.length) {
     res.status(400).json({ error: "Cart is empty" });
+    return;
+  }
+
+  if (!PAYSTACK_SECRET) {
+    req.log.error("Payment initialization unavailable: PAYSTACK_SECRET_KEY is not configured");
+    res.status(503).json({ error: "Payment service not configured. Set PAYSTACK_SECRET_KEY." });
     return;
   }
 
@@ -29,23 +56,38 @@ router.post("/checkout/initialize", async (req, res): Promise<void> => {
   const orderItems = [];
   let subtotal = 0;
 
-  for (const sessionItem of cartSession.items) {
+  for (const sessionItem of cartItems) {
     const [product] = await db.select().from(productsTable).where(eq(productsTable.id, sessionItem.productId));
-    if (!product || !product.published) continue;
-
-    let variant = null;
-    if (sessionItem.variantId) {
-      const [v] = await db.select().from(productVariantsTable).where(eq(productVariantsTable.id, sessionItem.variantId));
-      variant = v;
-    } else {
-      const [v] = await db.select().from(productVariantsTable).where(eq(productVariantsTable.productId, sessionItem.productId));
-      variant = v;
+    if (!product || !product.published) {
+      res.status(409).json({ error: "A cart product is no longer available. Clear the cart and try again." });
+      return;
     }
-    if (!variant || variant.stock < sessionItem.quantity) continue;
 
-    const unitPrice = parseFloat(String(variant.priceOverride ?? product.salePrice ?? product.price));
-    const totalPrice = unitPrice * sessionItem.quantity;
-    subtotal += totalPrice;
+    const [variant] = await db
+      .select()
+      .from(productVariantsTable)
+      .where(and(
+        eq(productVariantsTable.id, sessionItem.variantId),
+        eq(productVariantsTable.productId, sessionItem.productId),
+      ));
+    if (!variant || !isVariantForProduct(variant.productId, product.id)) {
+      res.status(409).json({ error: "A cart variant does not belong to its product." });
+      return;
+    }
+    if (
+      !Number.isSafeInteger(variant.stock) ||
+      variant.stock < sessionItem.quantity
+    ) {
+      res.status(409).json({ error: "A cart item exceeds the available stock." });
+      return;
+    }
+
+    const unitPrice = getTrustedUnitPrice(product, variant);
+    if (unitPrice === null) {
+      throw new Error("Product pricing is invalid.");
+    }
+    const totalPrice = roundMoney(unitPrice * sessionItem.quantity);
+    subtotal = roundMoney(subtotal + totalPrice);
 
     const variantParts = [variant.size, variant.color].filter(Boolean);
     orderItems.push({
@@ -66,8 +108,12 @@ router.post("/checkout/initialize", async (req, res): Promise<void> => {
 
   // Get delivery fee from settings
   const [settings] = await db.select().from(storeSettingsTable).limit(1);
-  const deliveryFee = settings ? parseFloat(String(settings.deliveryFee)) : DELIVERY_FEE;
-  const total = subtotal + deliveryFee;
+  const configuredDeliveryFee = Number(settings?.deliveryFee ?? DELIVERY_FEE);
+  if (!Number.isFinite(configuredDeliveryFee) || configuredDeliveryFee < 0) {
+    throw new Error("Delivery fee configuration is invalid.");
+  }
+  const deliveryFee = roundMoney(configuredDeliveryFee);
+  const total = roundMoney(subtotal + deliveryFee);
 
   // Upsert customer
   let customer = null;
@@ -99,11 +145,6 @@ router.post("/checkout/initialize", async (req, res): Promise<void> => {
   await db.insert(orderItemsTable).values(orderItems.map((i) => ({ ...i, orderId: order.id })));
 
   // Initialize Paystack payment
-  if (!PAYSTACK_SECRET) {
-    res.status(503).json({ error: "Payment service not configured. Set PAYSTACK_SECRET_KEY." });
-    return;
-  }
-
   const reference = `WLC-${order.id}-${Date.now()}`;
   const callbackUrl = `${process.env.APP_URL ?? "http://localhost"}/order-confirmation?reference=${reference}&orderNumber=${orderNumber}`;
 
@@ -141,6 +182,24 @@ router.post("/checkout/initialize", async (req, res): Promise<void> => {
       status: "pending",
     });
 
+    const orderAccessToken = issueOrderAccessToken(
+      readOrderAccessCookie(req.headers.cookie),
+      orderNumber,
+      reference,
+      ORDER_ACCESS_SECRET,
+    );
+    res.cookie(ORDER_ACCESS_COOKIE_NAME, orderAccessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/api",
+      maxAge: ORDER_ACCESS_TTL_SECONDS * 1000,
+      ...(req.hostname === "warlockcollection.com" ||
+      req.hostname === "www.warlockcollection.com"
+        ? { domain: ".warlockcollection.com" }
+        : {}),
+    });
+
     res.json({
       authorizationUrl: paystackData.data.authorization_url,
       reference,
@@ -153,7 +212,10 @@ router.post("/checkout/initialize", async (req, res): Promise<void> => {
 });
 
 // Verify payment
-router.get("/checkout/verify/:reference", async (req, res): Promise<void> => {
+router.get(
+  "/checkout/verify/:reference",
+  orderAccessGuard("reference", ORDER_ACCESS_SECRET),
+  async (req, res): Promise<void> => {
   const reference = Array.isArray(req.params.reference) ? req.params.reference[0] : req.params.reference;
 
   if (!PAYSTACK_SECRET) {
@@ -230,10 +292,14 @@ router.get("/checkout/verify/:reference", async (req, res): Promise<void> => {
     req.log.error({ err }, "Payment verification error");
     res.status(502).json({ error: "Payment verification failed" });
   }
-});
+  },
+);
 
 // Get order by order number
-router.get("/orders/:orderNumber", async (req, res): Promise<void> => {
+router.get(
+  "/orders/:orderNumber",
+  orderAccessGuard("orderNumber", ORDER_ACCESS_SECRET),
+  async (req, res): Promise<void> => {
   const orderNumber = Array.isArray(req.params.orderNumber) ? req.params.orderNumber[0] : req.params.orderNumber;
   const [order] = await db.select().from(ordersTable).where(eq(ordersTable.orderNumber, orderNumber));
   if (!order) { res.status(404).json({ error: "Order not found" }); return; }
@@ -249,7 +315,8 @@ router.get("/orders/:orderNumber", async (req, res): Promise<void> => {
     customerEmail: customer?.email,
     customerPhone: customer?.phone,
     items,
-  });
+    },
+  );
 });
 
 // Paystack webhook

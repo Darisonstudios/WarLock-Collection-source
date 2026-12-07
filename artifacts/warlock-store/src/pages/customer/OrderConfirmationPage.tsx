@@ -41,6 +41,7 @@ export default function OrderConfirmationPage() {
 
   const isLoading = (!!reference && verifyPayment.isLoading) || isOrderLoading;
   const hasError = (!!reference && verifyPayment.isError) || (!reference && !verifiedOrderNumber) || isOrderError;
+  const isPaid = order?.paymentStatus === 'paid';
 
   if (isLoading) {
     return (
@@ -69,12 +70,16 @@ export default function OrderConfirmationPage() {
   return (
     <div className="container mx-auto px-4 md:px-6 py-16 lg:py-24 max-w-4xl">
       <div className="bg-white border border-slate-200 p-8 md:p-12 text-center mb-12 shadow-sm">
-        <div className="w-24 h-24 bg-green-50 text-green-600 rounded-full flex items-center justify-center mx-auto mb-8">
-          <CheckCircle2 className="w-12 h-12" />
+        <div className={`w-24 h-24 ${isPaid ? 'bg-green-50 text-green-600' : 'bg-amber-50 text-amber-600'} rounded-full flex items-center justify-center mx-auto mb-8`}>
+          {isPaid ? <CheckCircle2 className="w-12 h-12" /> : <span className="text-3xl font-bold">!</span>}
         </div>
-        <h1 className="text-4xl md:text-5xl font-bold font-serif mb-6 text-slate-900">Thank You For Your Order</h1>
+        <h1 className="text-4xl md:text-5xl font-bold font-serif mb-6 text-slate-900">
+          {isPaid ? 'Thank You For Your Order' : 'Payment Not Confirmed'}
+        </h1>
         <p className="text-lg text-slate-600 mb-8 max-w-2xl mx-auto">
-          Your payment was successful and your order is now being processed. A confirmation email has been sent to <span className="font-bold text-slate-900">{order.customerEmail}</span>.
+          {isPaid
+            ? 'Your payment was verified and your order is now being processed.'
+            : "We haven't confirmed payment for this order yet. If you've already paid, please contact us."}
         </p>
         <div className="inline-block bg-slate-100 px-6 py-3 rounded-sm border border-slate-200">
           <p className="text-sm font-bold tracking-widest uppercase text-slate-500 mb-1">Order Number</p>

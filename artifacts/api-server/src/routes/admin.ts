@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
 import { eq, ilike, and, desc, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
+import { consumeAdminLoginAttempt } from "../lib/adminLoginRateLimit";
 import {
   db, adminUsersTable, ordersTable, orderItemsTable, customersTable,
   contactMessagesTable, productsTable, productVariantsTable, storeSettingsTable,
@@ -13,8 +14,27 @@ const router: IRouter = Router();
 // ── AUTH ─────────────────────────────────────────────────────────────────────
 
 router.post("/admin/login", async (req, res): Promise<void> => {
-  const { email, password } = req.body;
-  if (!email || !password) { res.status(400).json({ error: "Email and password required" }); return; }
+  const body = req.body && typeof req.body === "object" ? req.body as Record<string, unknown> : {};
+  const email = typeof body.email === "string" ? body.email : undefined;
+  const password = typeof body.password === "string" ? body.password : undefined;
+
+  try {
+    const rateLimit = await consumeAdminLoginAttempt(req.ip ?? "unknown", email);
+    if (rateLimit.limited) {
+      res.setHeader("Retry-After", String(rateLimit.retryAfterSeconds));
+      res.status(429).json({ error: "Too many login attempts. Try again later." });
+      return;
+    }
+  } catch (error) {
+    req.log.error({ err: error }, "Admin login rate limiter unavailable");
+    res.status(503).json({ error: "Authentication is temporarily unavailable" });
+    return;
+  }
+
+  if (!email || !password || email.length > 254 || password.length > 1024) {
+    res.status(400).json({ error: "Email and password required" });
+    return;
+  }
 
   const [admin] = await db.select().from(adminUsersTable).where(eq(adminUsersTable.email, email));
   if (!admin) { res.status(401).json({ error: "Invalid credentials" }); return; }
@@ -22,6 +42,9 @@ router.post("/admin/login", async (req, res): Promise<void> => {
   const valid = await bcrypt.compare(password, admin.passwordHash);
   if (!valid) { res.status(401).json({ error: "Invalid credentials" }); return; }
 
+  await new Promise<void>((resolve, reject) =>
+    req.session.regenerate((err) => (err ? reject(err) : resolve()))
+  );
   req.session.adminId = admin.id;
 
   // Explicitly save session to the PostgreSQL store before responding.
@@ -35,7 +58,15 @@ router.post("/admin/login", async (req, res): Promise<void> => {
 });
 
 router.post("/admin/logout", async (req, res): Promise<void> => {
-  req.session.adminId = undefined;
+  await new Promise<void>((resolve, reject) =>
+    req.session.destroy((err) => (err ? reject(err) : resolve()))
+  );
+  res.clearCookie("connect.sid", {
+    path: "/",
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+  });
   res.json({ success: true });
 });
 

@@ -9,7 +9,7 @@ WarLock Collection is the existing full-stack e-commerce store for men's clothin
 - Database: PostgreSQL with Drizzle ORM
 - Authentication/cart: PostgreSQL-backed `express-session`
 - Payments: Paystack
-- Product images: Google Cloud Storage-compatible object storage
+- Product images: Cloudflare R2 through its S3-compatible API and an upload Worker
 - Package manager: pnpm 10
 - Node.js: 20 or 22
 
@@ -41,9 +41,11 @@ Required in Vercel:
 - `SESSION_SECRET`: strong random session signing secret.
 - `APP_URL`: final HTTPS origin, for example `https://warlockcollection.com`.
 - `PAYSTACK_SECRET_KEY`: Paystack server secret.
-- `GCS_PROJECT_ID`, `GCS_CLIENT_EMAIL`, `GCS_PRIVATE_KEY`: Google Cloud service-account credentials with access to the image bucket.
+- `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`: Cloudflare R2 connection settings.
 - `PRIVATE_OBJECT_DIR`: `/bucket-name/private-prefix`.
 - `PUBLIC_OBJECT_SEARCH_PATHS`: comma-separated `/bucket-name/public-prefix` paths.
+- `UPLOAD_TOKEN_SECRET`: shared token-signing secret used by the API and upload Worker.
+- `UPLOAD_WORKER_URL`: base URL of the Cloudflare upload Worker.
 
 Optional:
 
@@ -69,19 +71,13 @@ Never reset or drop the current production database during migration.
 
 ## Image storage
 
-The current Replit deployment uses Replit App Storage through its local sidecar. Vercel cannot access that sidecar. The API now also supports standard Google Cloud Storage service-account credentials through `GCS_PROJECT_ID`, `GCS_CLIENT_EMAIL`, and `GCS_PRIVATE_KEY`.
+Product images are stored in Cloudflare R2. The API reads objects through the S3-compatible endpoint using `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET_NAME`. `PRIVATE_OBJECT_DIR` and `PUBLIC_OBJECT_SEARCH_PATHS` select the private upload prefix and public image search paths within that bucket.
 
-Before switching traffic:
+Admin uploads use a short-lived HMAC-signed token from the API and upload directly to the Cloudflare Worker. Set `UPLOAD_TOKEN_SECRET` to the same secret in the API environment and as a Cloudflare Worker secret, and set `UPLOAD_WORKER_URL` to the Worker URL. The Worker’s R2 binding and exact `ALLOWED_ORIGINS` list are configured separately in Cloudflare.
 
-1. Create a Google Cloud Storage bucket.
-2. Create a service account with object read/write access to that bucket.
-3. Copy every existing object from the Replit bucket to the new bucket while preserving the `uploads/...` object names.
-4. Set `PRIVATE_OBJECT_DIR=/new-bucket/private-prefix` so its prefix matches the copied object layout.
-5. Test old product images and a new admin upload.
+Existing product image paths such as `/api/storage/objects/uploads/...` continue to resolve through the API. Before switching traffic, verify that the selected R2 bucket contains the referenced objects and test both image retrieval and an admin upload.
 
-Existing database image values such as `/api/storage/objects/uploads/...` do not need to change when object names and the configured private prefix are preserved.
-
-Do not remove the Replit bucket until every existing image loads from Vercel.
+Use separate R2 credentials and buckets for Preview and Production. The checked-in Worker configuration currently has one `WARLOCK_BUCKET` binding to `warlockcollection` and explicitly allows the named Preview origin. It does not isolate Preview uploads from that bucket. If the bucket is Production, Preview uploads can write to Production; configure a separate Preview Worker/binding and URL, or remove Preview access to the Production Worker before using Preview uploads.
 
 ## Paystack
 
@@ -120,7 +116,7 @@ The current code does not send an email: `EMAIL_SERVICE_API_KEY` only enables a 
 1. Import the GitHub repository.
 2. Leave the project root at the repository root.
 3. The included `vercel.json` installs with pnpm, builds the Vite frontend, exposes Express under `/api/*`, and falls back non-file routes to the SPA.
-4. Add every required environment variable listed above for Production and Preview as appropriate.
+4. Configure Production and Preview environment variables separately. Preview must use a non-production database and R2 bucket, its own session secret, and its own `APP_URL`; do not assign Production credentials to the Preview environment.
 5. Deploy.
 6. Test `/api/healthz`, the storefront, and admin login before attaching the custom domain.
 

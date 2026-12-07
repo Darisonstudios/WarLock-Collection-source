@@ -7,8 +7,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import { useLocation } from 'wouter';
-import { Loader2, Shield } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Shield } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 
 const formSchema = z.object({
   email: z.string().email('Invalid email address'),
@@ -19,6 +20,7 @@ export default function LoginPage() {
   const [, setLocation] = useLocation();
   const queryClient = useQueryClient();
   const login = useAdminLogin();
+  const [showPassword, setShowPassword] = useState(false);
   
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema)
@@ -65,12 +67,24 @@ export default function LoginPage() {
             
             <div className="space-y-2">
               <Label htmlFor="password" className="font-bold uppercase tracking-wider text-xs text-slate-700">Password</Label>
-              <Input 
-                id="password" 
-                type="password" 
-                {...register('password')} 
-                className="h-12 rounded-none border-slate-300 focus-visible:ring-slate-900 focus-visible:border-slate-900" 
-              />
+              <div className="relative">
+                <Input
+                  id="password"
+                  type={showPassword ? 'text' : 'password'}
+                  {...register('password')}
+                  className="h-12 rounded-none border-slate-300 pr-12 focus-visible:ring-slate-900 focus-visible:border-slate-900"
+                />
+                <button
+                  type="button"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  aria-controls="password"
+                  onClick={() => setShowPassword((visible) => !visible)}
+                  className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-500 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-slate-900"
+                >
+                  {showPassword ? <EyeOff aria-hidden="true" className="h-5 w-5" /> : <Eye aria-hidden="true" className="h-5 w-5" />}
+                </button>
+              </div>
               {errors.password && <p className="text-xs text-destructive font-medium">{errors.password.message}</p>}
             </div>
             

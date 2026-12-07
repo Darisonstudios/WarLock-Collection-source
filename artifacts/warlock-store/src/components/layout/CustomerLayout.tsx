@@ -79,7 +79,8 @@ export default function CustomerLayout({ children }: { children: React.ReactNode
             </div>
           </div>
           <div className="mt-16 pt-8 border-t border-primary-foreground/10 text-center text-sm text-primary-foreground/40 font-medium">
-            &copy; {new Date().getFullYear()} WarLock Collection. Built with precision.
+            <span className="font-bold">&copy; 2026 WarLock Collection.</span>{' '}
+            <span>Developed by Darison Studios | Software &amp; Technology</span>
           </div>
         </div>
       </footer>
