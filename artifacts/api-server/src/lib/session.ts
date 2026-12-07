@@ -9,8 +9,27 @@ if (process.env.NODE_ENV === "production" && !sessionSecret) {
   throw new Error("SESSION_SECRET must be set in production.");
 }
 
+const sessionStore = new PgStore({ pool, createTableIfMissing: true });
+let sessionStoreReady: Promise<void> | undefined;
+
+export function ensureSessionStoreReady(): Promise<void> {
+  if (!sessionStoreReady) {
+    sessionStoreReady = new Promise<void>((resolve, reject) => {
+      sessionStore.get("__admin_login_rate_limit_schema_probe__", (error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    }).catch((error: unknown) => {
+      sessionStoreReady = undefined;
+      throw error;
+    });
+  }
+
+  return sessionStoreReady;
+}
+
 export const sessionMiddleware = session({
-  store: new PgStore({ pool, createTableIfMissing: true }),
+  store: sessionStore,
   secret: sessionSecret ?? "warlock-dev-secret",
   resave: false,
   saveUninitialized: false,

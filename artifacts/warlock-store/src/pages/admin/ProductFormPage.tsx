@@ -421,7 +421,7 @@ export default function ProductFormPage() {
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp"
             multiple
             className="hidden"
             onChange={handleFileInputChange}

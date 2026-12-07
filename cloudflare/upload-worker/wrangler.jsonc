@@ -10,6 +10,6 @@
     }
   ],
   "vars": {
-    "ALLOWED_HOST": "warlockcollection.com"
+    "ALLOWED_ORIGINS": "https://warlockcollection.com,https://www.warlockcollection.com,https://warlock-collection-jqdsmo14l-darison-studios.vercel.app"
   }
 }
